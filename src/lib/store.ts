@@ -67,7 +67,7 @@ export const useApp = create<AppState>((set, get) => ({
   downloads: {},
 
   async init() {
-    const saved = await api.getSettings().catch(() => ({}));
+    const saved: Partial<Settings> = await api.getSettings().catch((): Partial<Settings> => ({}));
     const settings: Settings = {
       ...DEFAULT_SETTINGS,
       ...saved,
