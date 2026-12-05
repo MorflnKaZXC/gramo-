@@ -1,10 +1,12 @@
 import { hashStr } from '../lib/format';
 import { useApp } from '../lib/store';
-import { dupKey, rankScore } from '../lib/text';
+import { dupKey, expandQuery, rankScore } from '../lib/text';
 import type { Track } from '../lib/types';
 import { archive } from './archive';
 import { audius } from './audius';
+import { deezer } from './deezer';
 import { fma } from './fma';
+import { itunes } from './itunes';
 import { jamendo } from './jamendo';
 import { soundcloud } from './soundcloud';
 import type { OnlineTrack, Provider } from './types';
@@ -13,7 +15,7 @@ import { youtube } from './youtube';
 export type { OnlineTrack, Provider } from './types';
 
 /** Реестр источников. Новый источник = реализовать Provider и добавить сюда. */
-export const PROVIDERS: Provider[] = [jamendo, audius, archive, fma, soundcloud, youtube];
+export const PROVIDERS: Provider[] = [itunes, deezer, audius, archive, youtube, jamendo, soundcloud, fma];
 
 export const getProvider = (id: string) => PROVIDERS.find((p) => p.id === id);
 
@@ -87,23 +89,46 @@ function mergeDuplicates(list: OnlineTrack[]): OnlineTrack[] {
  */
 export async function searchAll(query: string, opts: SearchOpts = {}): Promise<SearchOutcome> {
   const { perProvider = 15, signal, timeoutMs = 8000 } = opts;
-  const enabled = useApp.getState().settings.providers;
-  const active = PROVIDERS.filter((p) => enabled[p.id]);
-  const settled = await Promise.allSettled(active.map((p) => withTimeout(p, query, perProvider, timeoutMs, signal)));
-  if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+  const settings = useApp.getState().settings;
+  const enabled = settings.providers;
+  // источники, которым нужен ключ, а ключа нет, просто пропускаем (без ошибок в выдаче)
+  const active = PROVIDERS.filter((p) => enabled[p.id] && (!p.requiresKey || p.keys.every((k) => (settings.keys[k.field] ?? '').trim())));
+  const variants = expandQuery(query);
 
   const all: OnlineTrack[] = [];
   const errors: SearchOutcome['errors'] = [];
-  settled.forEach((r, i) => {
-    if (r.status === 'fulfilled') {
-      r.value.forEach((o, idx) => {
-        o.score = rankScore(o, query) - idx * 0.05;
-        all.push(o);
-      });
-    } else {
-      errors.push({ id: active[i].id, name: active[i].name, message: String(r.reason?.message ?? r.reason) });
-    }
-  });
+  const seenIds = new Set<string>();
+  const failed = new Set<string>();
+
+  const run = async (q: string, list: Provider[]) => {
+    const settled = await Promise.allSettled(list.map((p) => withTimeout(p, q, perProvider, timeoutMs, signal)));
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    settled.forEach((r, i) => {
+      if (r.status === 'fulfilled') {
+        r.value.forEach((o, idx) => {
+          const key = `${o.source}:${o.id}`;
+          if (seenIds.has(key)) return;
+          seenIds.add(key);
+          // треки, которые нельзя проиграть в плеере (YouTube), чуть ниже: в выдаче сначала то, что можно слушать
+          o.score = Math.max(rankScore(o, query), rankScore(o, q)) - idx * 0.05 - (o.canStream ? 0 : 8);
+          all.push(o);
+        });
+      } else if (!failed.has(list[i].id)) {
+        failed.add(list[i].id);
+        errors.push({ id: list[i].id, name: list[i].name, message: String(r.reason?.message ?? r.reason) });
+      }
+    });
+  };
+
+  // 1) основной запрос по всем источникам параллельно
+  await run(variants[0], active);
+  // 2) если результаты слабые — пробуем другие написания запроса (слитное «минус18», раскладка)
+  const best = Math.max(0, ...all.map((o) => o.score ?? 0));
+  if (variants.length > 1 && (all.length < 5 || best < 70)) {
+    const healthy = active.filter((p) => !failed.has(p.id));
+    for (const v of variants.slice(1)) await run(v, healthy);
+  }
+
   const tracks = mergeDuplicates(all).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   const offline =
     active.length > 0 && errors.length === active.length && errors.every((e) => e.message.startsWith('offline'));

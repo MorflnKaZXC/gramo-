@@ -81,6 +81,10 @@ export const useApp = create<AppState>((set, get) => ({
       keys: { ...(saved.keys ?? {}) },
       hotkeys: { ...(saved.hotkeys ?? {}) },
     };
+    // апдейт: новые открытые источники (iTunes, Deezer, YouTube без ключа) включаем один раз
+    if (!saved.providers || saved.providers.itunes === undefined) {
+      settings.providers = { ...settings.providers, itunes: true, deezer: true, youtube: true };
+    }
     set({ settings });
     applySettings(settings);
     await Promise.all([get().reloadTracks(), get().reloadPlaylists()]);

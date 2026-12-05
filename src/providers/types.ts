@@ -17,6 +17,7 @@ export interface OnlineTrack {
   popularity?: number; // 0..1, для ранжирования
   score?: number;
   alsoFrom?: OnlineTrack[]; // тот же трек из других источников (дубликаты объединены)
+  previewOnly?: boolean; // воспроизводится только короткий фрагмент (30 с)
   canStream: boolean;
   canDownload: boolean; // true только если лицензия/настройки источника разрешают
 }

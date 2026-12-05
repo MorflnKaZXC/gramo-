@@ -178,6 +178,7 @@ const ru = {
   toast_autoplay: 'Автовоспроизведение: добавлено {n} тр.',
   toast_bulk: 'Добавлено {added}, пропущено {skipped}',
   toast_max_select: 'Можно выбрать не больше {n} треков за раз',
+  preview_30: 'Превью 30 с',
   toast_fav_added: 'В любимых: {name}',
   toast_fav_removed: 'Убрано из любимых: {name}',
 };
@@ -360,6 +361,7 @@ const en: typeof ru = {
   toast_autoplay: 'Autoplay: added {n} tracks',
   toast_bulk: 'Added {added}, skipped {skipped}',
   toast_max_select: 'You can select up to {n} tracks at a time',
+  preview_30: '30 s preview',
   toast_fav_added: 'Added to favorites: {name}',
   toast_fav_removed: 'Removed from favorites: {name}',
 };

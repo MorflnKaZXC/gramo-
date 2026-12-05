@@ -103,7 +103,7 @@ function OnlineRow({
             CC
           </span>
         )}
-        {!o.canStream && <span className="badge ghost">{t('preview_only')}</span>}
+        {(o.previewOnly || !o.canStream) && <span className="badge ghost">{o.previewOnly ? t('preview_30') : t('preview_only')}</span>}
       </div>
       <div className="row-actions" onClick={(e) => e.stopPropagation()}>
         <button className="icon-btn" disabled={inLibrary} onClick={() => addOnlineTrack(o)} title={inLibrary ? t('in_library_badge') : t('add_to_library')}>

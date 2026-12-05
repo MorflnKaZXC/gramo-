@@ -51,30 +51,103 @@ export interface Rankable {
   popularity?: number; // 0..1
 }
 
-/** Ранжирование: точное совпадение → начало → все слова → частичное → популярность. */
+function lev(a: string, b: string): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** Насколько слово запроса совпало с полем (0..1): слово целиком, начало слова, слитное написание («минус18»), опечатка, транслит. */
+function tokenHit(tok: string, field: string): number {
+  if (!field) return 0;
+  const words = field.split(' ');
+  const flat = field.replace(/ /g, '');
+  const tt = translit(tok);
+  const ft = translit(field);
+  const fw = ft.split(' ');
+  const flatT = ft.replace(/ /g, '');
+  let best = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === tok || fw[i] === tt) return 1;
+    if (tok.length >= 2 && (w.startsWith(tok) || fw[i].startsWith(tt))) best = Math.max(best, 0.85);
+    else if (tok.length >= 4 && (w.includes(tok) || fw[i].includes(tt))) best = Math.max(best, 0.6);
+    if (tok.length >= 4) {
+      const d = Math.min(lev(tok, w), lev(tt, fw[i]));
+      if (d <= (tok.length >= 7 ? 2 : 1)) best = Math.max(best, 0.65);
+    }
+  }
+  if (tok.length >= 3 && (flat.includes(tok) || flatT.includes(tt))) best = Math.max(best, 0.8);
+  return best;
+}
+
+/**
+ * Ранжирование в духе Spotify: каждое слово запроса ищется в названии, исполнителе и альбоме (разные веса),
+ * поэтому запрос «море минус18» (трек + исполнитель в любом порядке) находит нужное. Плюс бонусы за точное
+ * совпадение фразы / названия / «исполнитель название», штраф за слабое покрытие и популярность.
+ */
 export function rankScore(o: Rankable, query: string): number {
   const q = norm(query);
   const toks = q.split(' ').filter(Boolean);
   if (!toks.length) return 0;
-  const tq = translit(q);
-  const t = norm(o.title);
-  const a = norm(o.artist);
+  const t = cleanTitle(o.title) || norm(o.title);
+  const a = cleanTitle(o.artist) || norm(o.artist);
   const l = norm(o.album);
-  const eq = (f: string) => f === q || translit(f) === tq;
-  const sw = (f: string) => f.startsWith(q) || translit(f).startsWith(tq);
-  const hasAll = (hay: string) => {
-    const th = translit(hay);
-    return toks.every((x) => hay.includes(x) || th.includes(translit(x)));
-  };
-  let s: number;
-  if (eq(t)) s = 100;
-  else if (eq(a)) s = 90;
-  else if (eq(l)) s = 85;
-  else if (sw(t)) s = 80;
-  else if (sw(a)) s = 70;
-  else if (hasAll(t)) s = 60;
-  else if (hasAll(`${t} ${a}`)) s = 55;
-  else if (hasAll(`${t} ${a} ${l}`)) s = 40;
-  else s = 20;
-  return s + (o.popularity ?? 0) * 10;
+  const tq = translit(q);
+  let cover = 0;
+  let inTitle = 0;
+  let inArtist = 0;
+  for (const tok of toks) {
+    const ht = tokenHit(tok, t);
+    const ha = tokenHit(tok, a);
+    const hl = tokenHit(tok, l) * 0.35;
+    const best = Math.max(ht, ha * 0.95, hl);
+    cover += best;
+    if (ht >= 0.6) inTitle++;
+    if (ha >= 0.6) inArtist++;
+  }
+  cover /= toks.length;
+  let s = cover * 80;
+  const same = (f: string) => f === q || translit(f) === tq;
+  if (same(t)) s += 30;
+  else if (t.startsWith(q) || translit(t).startsWith(tq)) s += 15;
+  if (same(`${a} ${t}`) || same(`${t} ${a}`)) s += 40; // «исполнитель название» целиком
+  if (same(a)) s += 12;
+  if (toks.length > 1 && inTitle > 0 && inArtist > 0) s += 12; // часть слов в названии, часть в исполнителе
+  if (cover < 0.5) s -= 30;
+  return s + (o.popularity ?? 0) * 15;
+}
+
+const EN_KEYS = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+const RU_KEYS = 'йцукенгшщзхъфывапролджэячсмитьбю' + 'ё';
+
+/** Запрос в неверной раскладке («vjht» → «море»), если буквы выглядят как латиница, а не слова. */
+export function fixLayout(s: string): string | null {
+  const low = s.toLowerCase();
+  if (!/^[a-z\[\];',.` ]+$/.test(low) || !/[a-z]/.test(low)) return null;
+  let out = '';
+  for (const c of low) {
+    const i = EN_KEYS.indexOf(c);
+    out += c === ' ' ? ' ' : i >= 0 ? RU_KEYS[i] : c;
+  }
+  return out;
+}
+
+/** Варианты запроса: как есть, «минус18» → «минус 18», исправленная раскладка. Первый — основной. */
+export function expandQuery(query: string): string[] {
+  const base = query.trim().replace(/\s+/g, ' ');
+  const out = [base];
+  const spaced = base.replace(/(\p{L})(\d)/gu, '$1 $2').replace(/(\d)(\p{L})/gu, '$1 $2');
+  if (spaced !== base) out.push(spaced);
+  const fixed = fixLayout(base);
+  if (fixed && fixed !== base) out.push(fixed);
+  return out;
 }

@@ -68,7 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   volume: 0.8,
   shuffle: false,
   repeat: 'off',
-  providers: { jamendo: true, audius: true, archive: true, fma: false, soundcloud: false, youtube: false },
+  providers: { itunes: true, deezer: true, audius: true, archive: true, youtube: true, jamendo: true, fma: false, soundcloud: false },
   keys: {},
   hotkeys: {},
 };
