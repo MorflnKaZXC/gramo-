@@ -19,6 +19,8 @@ function map(r: any): OnlineTrack {
     coverUrl: (r.artwork_url || r.user?.avatar_url || '').replace('-large', '-t500x500') || null,
     webUrl: r.permalink_url,
     license: r.license || undefined,
+    genre: r.genre || undefined,
+    popularity: Math.min(1, Math.log10(Number(r.playback_count || 0) + 1) / 7),
     canStream: streamable,
     canDownload: false,
   };

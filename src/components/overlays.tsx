@@ -156,3 +156,57 @@ export function Toast() {
     </div>
   );
 }
+
+// ───────────── подтверждение ─────────────
+
+interface ConfirmState {
+  open: boolean;
+  title: string;
+  text: string;
+  resolve: ((v: boolean) => void) | null;
+  ask: (title: string, text?: string) => Promise<boolean>;
+  close: (v: boolean) => void;
+}
+
+export const useConfirm = create<ConfirmState>((set, get) => ({
+  open: false,
+  title: '',
+  text: '',
+  resolve: null,
+  ask: (title, text = '') => new Promise((resolve) => set({ open: true, title, text, resolve })),
+  close: (v) => {
+    get().resolve?.(v);
+    set({ open: false, resolve: null });
+  },
+}));
+
+export function ConfirmModal() {
+  const { open, title, text, close } = useConfirm();
+  const t = useT();
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close(false);
+      if (e.key === 'Enter') close(true);
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [open, close]);
+  if (!open) return null;
+  return (
+    <div className="modal-back" onMouseDown={() => close(false)}>
+      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+        <h3>{title}</h3>
+        {text && <p className="muted">{text}</p>}
+        <div className="modal-actions">
+          <button className="btn ghost" onClick={() => close(false)}>
+            {t('cancel')}
+          </button>
+          <button className="btn" autoFocus onClick={() => close(true)}>
+            {t('ok')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

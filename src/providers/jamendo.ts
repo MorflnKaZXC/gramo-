@@ -3,6 +3,8 @@ import type { OnlineTrack, Provider } from './types';
 
 const BASE = 'https://api.jamendo.com/v3.0';
 
+const pop = (n: unknown) => Math.min(1, Math.log10(Number(n || 0) + 1) / 7);
+
 function map(r: any): OnlineTrack {
   const dl = !!r.audiodownload_allowed && !!r.audiodownload;
   return {
@@ -17,6 +19,8 @@ function map(r: any): OnlineTrack {
     downloadUrl: dl ? r.audiodownload : undefined,
     webUrl: r.shareurl,
     license: r.license_ccurl || undefined,
+    genre: r.musicinfo?.tags?.genres?.[0] || undefined,
+    popularity: pop(r.stats?.rate_listened_total),
     canStream: !!r.audio,
     canDownload: dl,
   };
@@ -30,7 +34,7 @@ export const jamendo: Provider = {
   async search(query, limit) {
     const [k] = needKey('jamendo');
     const { data } = await getJson(
-      `${BASE}/tracks/?client_id=${q(k)}&format=json&limit=${limit}&search=${q(query)}&imagesize=300&audioformat=mp32&include=musicinfo`,
+      `${BASE}/tracks/?client_id=${q(k)}&format=json&limit=${limit}&search=${q(query)}&imagesize=300&audioformat=mp32&include=musicinfo+stats`,
     );
     return (data.results ?? []).map(map);
   },

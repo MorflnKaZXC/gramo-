@@ -1,4 +1,5 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import type { MenuItem } from '../components/overlays';
 import { useMenu, usePrompt } from '../components/overlays';
 import { getProvider, OnlineTrack, trackMeta } from '../providers';
@@ -16,13 +17,6 @@ export async function createPlaylistInteractive(): Promise<number | null> {
   return id;
 }
 
-export async function addTrackToPlaylist(playlistId: number, track: Track) {
-  let id = track.id;
-  if (id < 0 && track.remoteId) id = (await addOnlineToLibrary(track)).id;
-  await api.addToPlaylist(playlistId, id);
-  await useApp.getState().reloadPlaylists();
-}
-
 /** Добавляет временный онлайн-трек (id < 0) в библиотеку и возвращает постоянный Track. */
 export async function addOnlineToLibrary(t: Track): Promise<Track> {
   const saved = await api.addRemoteTrack({
@@ -31,11 +25,58 @@ export async function addOnlineToLibrary(t: Track): Promise<Track> {
     title: t.title,
     artist: t.artist,
     album: t.album,
+    genre: t.genre || null,
     durationMs: t.durationMs,
     coverUrl: t.coverUrl,
+    webUrl: t.webUrl,
   });
   await useApp.getState().reloadTracks();
   return saved;
+}
+
+export async function addTrackToPlaylist(playlistId: number, track: Track) {
+  let id = track.id;
+  if (id < 0 && track.remoteId) id = (await addOnlineToLibrary(track)).id;
+  await api.addToPlaylist(playlistId, id);
+  await useApp.getState().reloadPlaylists();
+}
+
+export function reportBulk(r: { added: number; skipped: number }) {
+  useApp.getState().showToast(tr('toast_bulk', { added: r.added, skipped: r.skipped }));
+}
+
+/**
+ * Меню «Добавить в плейлист» для нескольких треков (до 100 за раз).
+ * getIds может сначала сохранить онлайн-треки в библиотеку.
+ */
+export function bulkPlaylistMenu(
+  pos: { clientX: number; clientY: number },
+  getIds: () => Promise<number[]>,
+  onDone?: () => void,
+) {
+  const run = async (playlistId: number) => {
+    try {
+      const ids = (await getIds()).slice(0, 100);
+      const r = await api.addTracksToPlaylist(playlistId, ids);
+      await useApp.getState().reloadPlaylists();
+      reportBulk(r);
+      onDone?.();
+    } catch (e) {
+      useApp.getState().showToast(String(e instanceof Error ? e.message : e));
+    }
+  };
+  const items: MenuItem[] = useApp.getState().playlists.map((p) => ({
+    label: p.name,
+    onClick: () => run(p.id),
+  }));
+  items.push({ separator: true, label: '' }, {
+    label: `${tr('new_playlist')}…`,
+    onClick: async () => {
+      const id = await createPlaylistInteractive();
+      if (id) await run(id);
+    },
+  });
+  useMenu.getState().show(pos.clientX, pos.clientY, items);
 }
 
 export function trackMenu(
@@ -95,6 +136,48 @@ export function trackMenu(
   useMenu.getState().show(e.clientX, e.clientY, items);
 }
 
+// ───────────── уведомление: тост, а если окно скрыто — системное ─────────────
+
+export async function notifyUser(text: string) {
+  const app = useApp.getState();
+  if (app.visible && document.hasFocus()) {
+    app.showToast(text);
+    return;
+  }
+  try {
+    let ok = await isPermissionGranted();
+    if (!ok) ok = (await requestPermission()) === 'granted';
+    if (ok) {
+      sendNotification({ title: 'Gramo', body: text });
+      return;
+    }
+  } catch {
+    /* ignore */
+  }
+  app.showToast(text);
+}
+
+/** «Добавить текущий трек в любимые»: повторное нажатие убирает. Онлайн-трек сначала попадает в библиотеку. */
+export async function toggleFavoriteCurrent() {
+  const p = usePlayer.getState();
+  const cur = p.current();
+  if (!cur) return;
+  try {
+    let t = cur;
+    if (t.id < 0) {
+      if (!t.remoteId) return;
+      t = await addOnlineToLibrary(t);
+      p.replaceTrack(cur.path, t);
+    }
+    const app = useApp.getState();
+    const was = app.favIds.has(t.id);
+    app.toggleFav(t);
+    await notifyUser(tr(was ? 'toast_fav_removed' : 'toast_fav_added', { name: t.title }));
+  } catch (e) {
+    useApp.getState().showToast(String(e instanceof Error ? e.message : e));
+  }
+}
+
 // ───────────── онлайн-каталог ─────────────
 
 export async function addOnlineTrack(o: OnlineTrack) {
@@ -129,6 +212,6 @@ export async function downloadOnlineTrack(o: OnlineTrack) {
   }
 }
 
-export function openSource(o: OnlineTrack) {
+export function openSource(o: { webUrl?: string | null }) {
   if (o.webUrl) openUrl(o.webUrl).catch(() => {});
 }

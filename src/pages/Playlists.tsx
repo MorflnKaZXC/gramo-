@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Cover } from '../components/Cover';
-import { usePrompt } from '../components/overlays';
-import { List, Play, Plus, Shuffle, Trash, Back } from '../components/icons';
+import { bumpPlaylistCover, CoverEditor, PlaylistAvatar, pickCoverFile } from '../components/CoverEditor';
+import { useConfirm, usePrompt } from '../components/overlays';
+import { ImageIcon, List, Play, Plus, Shuffle, Trash, Back } from '../components/icons';
 import { TrackList } from '../components/TrackList';
 import { createPlaylistInteractive } from '../lib/actions';
 import { api } from '../lib/api';
@@ -16,6 +17,8 @@ function Detail({ pl, onBack }: { pl: Playlist; onBack: () => void }) {
   const [name, setName] = useState(pl.name);
   const reloadPlaylists = useApp((s) => s.reloadPlaylists);
   const libTracks = useApp((s) => s.tracks);
+  const [editSrc, setEditSrc] = useState<string | null>(null);
+  const cur = useApp((s) => s.playlists.find((p) => p.id === pl.id)) ?? pl;
 
   const load = useCallback(() => {
     api.playlistTracks(pl.id).then(setTracks).catch(() => setTracks([]));
@@ -34,12 +37,16 @@ function Detail({ pl, onBack }: { pl: Playlist; onBack: () => void }) {
         <button className="icon-btn" onClick={onBack} title={t('back')}>
           <Back />
         </button>
-        <div className="detail-cover mosaic">
-          {tracks.slice(0, 4).map((x) => (
-            <Cover key={x.id} track={x} className="mosaic-cell" />
-          ))}
-          {tracks.length === 0 && <List />}
-        </div>
+        {cur.cover ? (
+          <PlaylistAvatar p={cur} className="detail-cover" full />
+        ) : (
+          <div className="detail-cover mosaic">
+            {tracks.slice(0, 4).map((x) => (
+              <Cover key={x.id} track={x} className="mosaic-cell" />
+            ))}
+            {tracks.length === 0 && <List />}
+          </div>
+        )}
         <div>
           <h1 className="page-title">{name}</h1>
           <div className="muted">{t('songs_count', { n: tracks.length })}</div>
@@ -65,6 +72,28 @@ function Detail({ pl, onBack }: { pl: Playlist; onBack: () => void }) {
           {t('rename')}
         </button>
         <button
+          className="btn ghost"
+          onClick={async () => {
+            const f = await pickCoverFile();
+            if (f) setEditSrc(f);
+          }}
+        >
+          <ImageIcon /> {cur.cover ? t('pl_cover_replace') : t('pl_cover_set')}
+        </button>
+        {cur.cover && (
+          <button
+            className="btn ghost"
+            onClick={async () => {
+              if (!(await useConfirm.getState().ask(t('pl_cover_delete_q')))) return;
+              await api.playlistCoverDelete(pl.id);
+              bumpPlaylistCover(pl.id);
+              await reloadPlaylists();
+            }}
+          >
+            {t('pl_cover_delete')}
+          </button>
+        )}
+        <button
           className="icon-btn"
           title={t('delete')}
           onClick={async () => {
@@ -77,6 +106,7 @@ function Detail({ pl, onBack }: { pl: Playlist; onBack: () => void }) {
         </button>
       </div>
       <TrackList tracks={tracks} playlistId={pl.id} onChanged={load} />
+      {editSrc && <CoverEditor playlist={cur} src={editSrc} onClose={() => setEditSrc(null)} />}
     </div>
   );
 }
@@ -109,7 +139,7 @@ export function PlaylistsPage() {
           {playlists.map((p) => (
             <button key={p.id} className="card-item" onClick={() => setOpenId(p.id)}>
               <div className="card-cover-wrap pl-cover">
-                <List />
+                <PlaylistAvatar p={p} className="fill" />
               </div>
               <div className="card-title">{p.name}</div>
               <div className="card-sub">{t('songs_count', { n: p.count })}</div>

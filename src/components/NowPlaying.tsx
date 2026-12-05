@@ -5,6 +5,7 @@ import { useT } from '../lib/i18n';
 import { usePlayer } from '../lib/player';
 import { useApp } from '../lib/store';
 import { Cover } from './Cover';
+import { Toggle } from './Toggle';
 import { Chevron, Close, Heart, HeartFill } from './icons';
 import { Controls, ProgressBar } from './PlayerBar';
 
@@ -66,6 +67,8 @@ function Queue() {
   const playIndex = usePlayer((s) => s.playIndex);
   const remove = usePlayer((s) => s.removeFromQueue);
   const clear = usePlayer((s) => s.clearQueue);
+  const autoplay = useApp((s) => s.settings.autoplay);
+  const patch = useApp((s) => s.patchSettings);
   const curRef = useRef<HTMLDivElement>(null);
   useEffect(() => curRef.current?.scrollIntoView({ block: 'nearest' }), [index]);
   if (!queue.length) return <div className="empty">{t('queue_empty')}</div>;
@@ -73,6 +76,10 @@ function Queue() {
     <div className="queue">
       <div className="queue-head">
         <span>{t('queue')} · {queue.length}</span>
+        <span className="autoplay" title={t('s_autoplay_hint')}>
+          <span className="muted small">{t('s_autoplay')}</span>
+          <Toggle on={autoplay} onChange={(v) => patch({ autoplay: v })} label={t('s_autoplay')} />
+        </span>
         <button className="btn ghost small" onClick={clear}>
           {t('clear_queue')}
         </button>

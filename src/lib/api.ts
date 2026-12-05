@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { Paths, Playlist, Settings, Track } from './types';
+import type { HistEntry, Paths, Playlist, RecoBlock, Settings, Track } from './types';
 
 export interface RemoteMeta {
   source: string;
@@ -7,8 +7,34 @@ export interface RemoteMeta {
   title: string;
   artist: string;
   album: string;
+  genre?: string | null;
   durationMs: number;
   coverUrl: string | null;
+  webUrl?: string | null;
+}
+
+export interface PlayRec {
+  trackId: number | null;
+  path: string;
+  source: string;
+  remoteId: string | null;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  durationMs: number;
+  coverUrl: string | null;
+  webUrl: string | null;
+  listenedMs: number;
+  counted: boolean;
+  skipped: boolean;
+  day: string;
+}
+
+export interface Seed {
+  artist: string;
+  genre: string;
+  album: string;
 }
 
 export const api = {
@@ -23,6 +49,7 @@ export const api = {
   scanLibrary: () => invoke<void>('scan_library'),
   isScanning: () => invoke<boolean>('is_scanning'),
   listTracks: () => invoke<Track[]>('list_tracks'),
+  searchLibrary: (query: string, limit = 300) => invoke<Track[]>('search_library', { query, limit }),
   setFavorite: (id: number, favorite: boolean) => invoke<void>('set_favorite', { id, favorite }),
   addRemoteTrack: (meta: RemoteMeta) => invoke<Track>('add_remote_track', { meta }),
   removeTrack: (id: number) => invoke<void>('remove_track', { id }),
@@ -34,10 +61,17 @@ export const api = {
   playlistTracks: (id: number) => invoke<Track[]>('playlist_tracks', { id }),
   addToPlaylist: (playlistId: number, trackId: number) =>
     invoke<void>('add_to_playlist', { playlistId, trackId }),
+  addTracksToPlaylist: (playlistId: number, trackIds: number[]) =>
+    invoke<{ added: number; skipped: number }>('add_tracks_to_playlist', { playlistId, trackIds }),
   removeFromPlaylist: (playlistId: number, trackId: number) =>
     invoke<void>('remove_from_playlist', { playlistId, trackId }),
+  playlistCoverPreview: (src: string) => invoke<string>('playlist_cover_preview', { src }),
+  playlistCoverSave: (id: number, tmp: string) => invoke<void>('playlist_cover_save', { id, tmp }),
+  playlistCoverDelete: (id: number) => invoke<void>('playlist_cover_delete', { id }),
 
   getCover: (id: number) => invoke<string | null>('get_cover', { id }),
+  lookupCover: (artist: string, title: string, album: string) =>
+    invoke<string | null>('lookup_cover', { artist, title, album }),
   getLyrics: (id: number) => invoke<string | null>('get_lyrics', { id }),
 
   httpGet: (url: string, headers?: Record<string, string>, ttlSecs?: number) =>
@@ -52,4 +86,13 @@ export const api = {
     meta: RemoteMeta,
     headers?: Record<string, string>,
   ) => invoke<Track>('download_track', { key, url, filename, headers, meta }),
+
+  recordPlay: (p: PlayRec) => invoke<void>('record_play', { p }),
+  historyAll: (limit = 30000) => invoke<HistEntry[]>('history_all', { limit }),
+  historyClearDay: (day: string) => invoke<void>('history_clear_day', { day }),
+  historyClearAll: () => invoke<void>('history_clear_all'),
+  similarTracks: (seeds: Seed[], exclude: number[], limit: number) =>
+    invoke<Track[]>('similar_tracks', { seeds, exclude, limit }),
+  recommendations: (day: string, force = false) =>
+    invoke<{ blocks: RecoBlock[]; updatedAt: number }>('recommendations', { day, force }),
 };

@@ -24,6 +24,7 @@ function map(d: any): OnlineTrack {
     coverUrl: `https://archive.org/services/img/${q(String(d.identifier))}`,
     webUrl: `https://archive.org/details/${q(String(d.identifier))}`,
     license: lic,
+    popularity: Math.min(1, Math.log10(Number(first(d.downloads) || 0) + 1) / 7),
     canStream: true,
     canDownload: free(lic), // только CC / public domain
   };
@@ -50,7 +51,7 @@ export const archive: Provider = {
   async search(query, limit) {
     const qs =
       `q=${q(`(${query}) AND mediatype:audio`)}` +
-      `&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl` +
+      `&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&fl%5B%5D=downloads` +
       `&sort%5B%5D=${q('downloads desc')}&rows=${limit}&page=1&output=json`;
     const { data } = await getJson(`https://archive.org/advancedsearch.php?${qs}`);
     return (data.response?.docs ?? []).map(map);

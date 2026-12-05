@@ -16,6 +16,8 @@ function map(r: any): OnlineTrack {
     streamUrl: `${BASE}/tracks/${r.id}/stream?app_name=${APP}`,
     webUrl: r.permalink ? `https://audius.co${r.permalink}` : undefined,
     license: r.license || undefined,
+    genre: r.genre || undefined,
+    popularity: Math.min(1, Math.log10(Number(r.play_count || 0) + 1) / 7),
     canStream: r.is_streamable !== false,
     canDownload: false, // Audius разрешает скачивание только самим артистам/по их настройкам — не предлагаем
   };

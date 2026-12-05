@@ -3,7 +3,9 @@ import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { ReactNode, useEffect, useState } from 'react';
 import { resetCoverCache } from '../components/Cover';
+import { HotkeysSettings } from '../components/HotkeysSettings';
 import { Folder, Trash } from '../components/icons';
+import { Segmented, Toggle } from '../components/Toggle';
 import { api } from '../lib/api';
 import { fmtBytes } from '../lib/format';
 import { useT } from '../lib/i18n';
@@ -32,32 +34,12 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button role="switch" aria-checked={on} className={`switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)}>
-      <span />
-    </button>
-  );
-}
-
-function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <div className="segmented">
-      {options.map(([v, l]) => (
-        <button key={v} className={v === value ? 'active' : ''} onClick={() => onChange(v)}>
-          {l}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 async function pickDir(): Promise<string | null> {
   const r = await open({ directory: true, multiple: false });
   return typeof r === 'string' ? r : null;
 }
 
-export function SettingsPage() {
+export function SettingsContent() {
   const t = useT();
   const s = useApp((x) => x.settings);
   const patch = useApp((x) => x.patchSettings);
@@ -120,8 +102,7 @@ export function SettingsPage() {
   );
 
   return (
-    <div className="page scroll settings">
-      <h1 className="page-title">{t('nav_settings')}</h1>
+    <div className="settings">
 
       <Section title={t('s_library')}>
         <Row label={t('s_folders')} hint={t('s_folders_hint')}>
@@ -156,6 +137,12 @@ export function SettingsPage() {
         </Row>
         <Row label={t('s_reduce_motion')}>
           <Toggle on={s.reduceMotion} onChange={(v) => patch({ reduceMotion: v })} />
+        </Row>
+      </Section>
+
+      <Section title={t('s_playback')}>
+        <Row label={t('s_autoplay')} hint={t('s_autoplay_hint')}>
+          <Toggle on={s.autoplay} onChange={(v) => patch({ autoplay: v })} />
         </Row>
       </Section>
 
@@ -275,18 +262,7 @@ export function SettingsPage() {
       </Section>
 
       <Section title={t('s_hotkeys')}>
-        <ul className="hotkeys">
-          <li><kbd>Space</kbd> {t('hk_play')}</li>
-          <li><kbd>←</kbd> <kbd>→</kbd> {t('hk_seek')}</li>
-          <li><kbd>Ctrl</kbd>+<kbd>←</kbd> <kbd>→</kbd> {t('hk_track')}</li>
-          <li><kbd>Ctrl</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> {t('hk_volume')}</li>
-          <li><kbd>M</kbd> {t('hk_mute')}</li>
-          <li><kbd>S</kbd> {t('hk_shuffle')}</li>
-          <li><kbd>R</kbd> {t('hk_repeat')}</li>
-          <li><kbd>L</kbd> {t('hk_fav')}</li>
-          <li><kbd>Ctrl</kbd>+<kbd>F</kbd> {t('hk_search')}</li>
-        </ul>
-        <div className="muted small pad">{t('hk_media')}</div>
+        <HotkeysSettings />
       </Section>
     </div>
   );

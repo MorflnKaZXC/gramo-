@@ -13,6 +13,8 @@ interface AppState {
   playlists: Playlist[];
   page: Page;
   nowOpen: boolean;
+  settingsOpen: boolean;
+  historyVersion: number;
   searchQuery: string;
   scanning: boolean;
   scan: { done: number; total: number };
@@ -22,6 +24,8 @@ interface AppState {
   init: () => Promise<void>;
   setPage: (p: Page) => void;
   setNowOpen: (v: boolean) => void;
+  setSettingsOpen: (v: boolean) => void;
+  bumpHistory: () => void;
   setSearchQuery: (q: string) => void;
   patchSettings: (p: Partial<Settings>) => void;
   reloadTracks: () => Promise<void>;
@@ -59,6 +63,8 @@ export const useApp = create<AppState>((set, get) => ({
   playlists: [],
   page: 'home',
   nowOpen: false,
+  settingsOpen: false,
+  historyVersion: 0,
   searchQuery: '',
   scanning: false,
   scan: { done: 0, total: 0 },
@@ -73,6 +79,7 @@ export const useApp = create<AppState>((set, get) => ({
       ...saved,
       providers: { ...DEFAULT_SETTINGS.providers, ...(saved.providers ?? {}) },
       keys: { ...(saved.keys ?? {}) },
+      hotkeys: { ...(saved.hotkeys ?? {}) },
     };
     set({ settings });
     applySettings(settings);
@@ -106,6 +113,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   setPage: (page) => set({ page, nowOpen: false }),
   setNowOpen: (nowOpen) => set({ nowOpen }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  bumpHistory: () => set((s) => ({ historyVersion: s.historyVersion + 1 })),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
 
   patchSettings(p) {

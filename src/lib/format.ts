@@ -37,3 +37,31 @@ export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number)
     t = window.setTimeout(() => fn(...a), ms);
   };
 }
+
+/** Локальная дата в формате YYYY-MM-DD (для группировки истории по дням). */
+export function localDay(d: Date = new Date()): string {
+  const m = (d.getMonth() + 1).toString().padStart(2, '0');
+  const dd = d.getDate().toString().padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${dd}`;
+}
+
+export function fmtDay(day: string, lang: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  const today = localDay();
+  const yest = localDay(new Date(Date.now() - 86400000));
+  const long = date.toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'en-US', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    weekday: 'long',
+  });
+  if (day === today) return `${lang === 'ru' ? 'Сегодня' : 'Today'} · ${long}`;
+  if (day === yest) return `${lang === 'ru' ? 'Вчера' : 'Yesterday'} · ${long}`;
+  return long;
+}
+
+export function fmtClock(ts: number): string {
+  const d = new Date(ts * 1000);
+  return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+}

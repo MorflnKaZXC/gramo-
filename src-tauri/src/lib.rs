@@ -1,6 +1,10 @@
 mod cmds;
+mod covers;
 mod db;
+mod reco;
 mod scan;
+mod search;
+mod text;
 
 use notify::{RecursiveMode, Watcher};
 use rusqlite::Connection;
@@ -87,8 +91,11 @@ pub fn sync_scope(app: &AppHandle) {
     let dl = downloads_dir(app, &st);
     let _ = fs::create_dir_all(&cache);
     let _ = fs::create_dir_all(&dl);
+    let pl = covers::playlist_covers_dir(&st);
+    let _ = fs::create_dir_all(&pl);
     dirs.push(cache);
     dirs.push(dl);
+    dirs.push(pl);
     for d in dirs {
         let _ = scope.allow_directory(&d, true);
     }
@@ -184,6 +191,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -314,6 +322,18 @@ pub fn run() {
             cmds::clear_cache,
             cmds::prune_cache_cmd,
             cmds::download_track,
+            cmds::add_tracks_to_playlist,
+            search::search_library,
+            covers::lookup_cover,
+            covers::playlist_cover_preview,
+            covers::playlist_cover_save,
+            covers::playlist_cover_delete,
+            reco::record_play,
+            reco::history_all,
+            reco::history_clear_day,
+            reco::history_clear_all,
+            reco::similar_tracks,
+            reco::recommendations,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gramo");

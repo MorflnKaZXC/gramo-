@@ -13,6 +13,10 @@ export interface OnlineTrack {
   downloadHeaders?: Record<string, string>;
   webUrl?: string;
   license?: string;
+  genre?: string;
+  popularity?: number; // 0..1, для ранжирования
+  score?: number;
+  alsoFrom?: OnlineTrack[]; // тот же трек из других источников (дубликаты объединены)
   canStream: boolean;
   canDownload: boolean; // true только если лицензия/настройки источника разрешают
 }

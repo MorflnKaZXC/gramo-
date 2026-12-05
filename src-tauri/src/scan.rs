@@ -40,8 +40,10 @@ fn read_meta(p: &Path, mtime: i64) -> NewTrack {
             .unwrap_or_default(),
         artist: String::new(),
         album: String::new(),
+        genre: String::new(),
         duration_ms: 0,
         cover_url: None,
+        web_url: None,
         mtime,
     };
     let tagged = Probe::open(p)
@@ -62,6 +64,9 @@ fn read_meta(p: &Path, mtime: i64) -> NewTrack {
             }
             if let Some(s) = tag.album() {
                 t.album = s.trim().to_string();
+            }
+            if let Some(s) = tag.genre() {
+                t.genre = s.trim().to_string();
             }
         }
     }

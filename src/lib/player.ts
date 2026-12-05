@@ -1,10 +1,11 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { create } from 'zustand';
-import { getProvider } from '../providers';
+import { getProvider, onlineToTrack, searchAll } from '../providers';
 import { api } from './api';
-import { shuffled } from './format';
+import { localDay, shuffled } from './format';
 import { tr } from './i18n';
 import { useApp } from './store';
 import type { Repeat, Track } from './types';
@@ -39,10 +40,76 @@ interface PlayerState {
   playNext: (t: Track) => void;
   removeFromQueue: (i: number) => void;
   clearQueue: () => void;
+  replaceTrack: (oldPath: string, t: Track) => void;
 }
 
 let loadToken = 0;
 let errorStreak = 0;
+
+// ───────────── история: сессия прослушивания одного трека ─────────────
+
+interface Session {
+  track: Track;
+  listened: number; // секунд реального прослушивания
+  lastCt: number;
+  counted: boolean;
+}
+let session: Session | null = null;
+
+function sendPlay(t: Track, listenedSec: number, counted: boolean, skipped: boolean) {
+  api
+    .recordPlay({
+      trackId: t.id > 0 ? t.id : null,
+      path: t.path,
+      source: t.source,
+      remoteId: t.remoteId,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      genre: t.genre ?? '',
+      durationMs: t.durationMs,
+      coverUrl: t.coverUrl,
+      webUrl: t.webUrl,
+      listenedMs: Math.round(listenedSec * 1000),
+      counted,
+      skipped,
+      day: localDay(),
+    })
+    .then(() => {
+      if (counted) useApp.getState().bumpHistory();
+    })
+    .catch(console.error);
+}
+
+function startSession(t: Track) {
+  session = { track: t, listened: 0, lastCt: 0, counted: false };
+}
+
+/** Закрывает сессию: если трек сменили раньше порога (30 с / половина) — это скип, он снижает вес в профиле вкуса. */
+function endSession() {
+  const s = session;
+  session = null;
+  if (s && !s.counted && s.listened >= 1) sendPlay(s.track, s.listened, false, true);
+}
+
+function trackProgress() {
+  const s = session;
+  if (!s || audio.paused) return;
+  const ct = audio.currentTime;
+  const d = ct - s.lastCt;
+  if (d > 0 && d < 2.5) s.listened += d;
+  s.lastCt = ct;
+  if (!s.counted) {
+    const dur = isFinite(audio.duration) ? audio.duration : s.track.durationMs / 1000;
+    // прослушивание засчитывается после 30 секунд или половины трека
+    if (s.listened >= 30 || (dur > 0 && s.listened >= dur / 2)) {
+      s.counted = true;
+      sendPlay(s.track, s.listened, true, false);
+    }
+  }
+}
+
+// ───────────── загрузка и воспроизведение ─────────────
 
 async function resolveSrc(t: Track): Promise<string | null> {
   if (t.source === 'local') return convertFileSrc(t.path);
@@ -53,12 +120,21 @@ async function resolveSrc(t: Track): Promise<string | null> {
 }
 
 async function load(t: Track) {
+  endSession();
+  startSession(t);
   const token = ++loadToken;
   usePlayer.setState({ loading: true, position: 0, duration: t.durationMs / 1000 });
   try {
     const src = await resolveSrc(t);
     if (token !== loadToken) return;
-    if (!src) throw new Error('no_stream');
+    if (!src) {
+      // источник не разрешает воспроизведение внутри плеера (например, YouTube) — открываем на сайте
+      usePlayer.setState({ loading: false, playing: false });
+      audio.pause();
+      useApp.getState().showToast(tr('toast_no_stream'));
+      if (t.webUrl) openUrl(t.webUrl).catch(() => {});
+      return;
+    }
     audio.src = src;
     await audio.play();
     errorStreak = 0;
@@ -81,6 +157,57 @@ function onTrackError() {
   if (errorStreak < Math.min(s.queue.length, 5) && s.index < s.queue.length - 1) {
     window.setTimeout(() => usePlayer.getState().next(true), 600);
   }
+}
+
+// ───────────── автопродолжение ─────────────
+
+let extending = false;
+
+/** Когда очередь закончилась: подбирает похожие треки (исполнитель, жанр, альбом), без повторов подряд. */
+async function extendWithSimilar(): Promise<boolean> {
+  if (extending) return true;
+  extending = true;
+  try {
+    const s = usePlayer.getState();
+    const recent = s.queue.slice(-5).reverse();
+    const seeds = recent.map((t) => ({ artist: t.artist, genre: t.genre ?? '', album: t.album }));
+    const exclude = s.queue.slice(-80).map((t) => t.id).filter((id) => id > 0);
+    let list: Track[] = await api.similarTracks(seeds, exclude, 10).catch(() => [] as Track[]);
+
+    if (!list.length) {
+      // в библиотеке ничего похожего — пробуем онлайн-источники по исполнителю
+      const artist = recent.find((t) => t.artist)?.artist;
+      if (artist) {
+        const res = await searchAll(artist, { perProvider: 8, timeoutMs: 6000 }).catch(() => null);
+        const seen = new Set(s.queue.map((t) => t.path));
+        list = (res?.tracks ?? [])
+          .filter((o) => o.canStream)
+          .map(onlineToTrack)
+          .filter((t) => !seen.has(t.path))
+          .slice(0, 8);
+      }
+    }
+    // без повторов подряд
+    const last = s.queue[s.queue.length - 1];
+    list = list.filter((t, i) => !(i === 0 && last && t.title === last.title && t.artist === last.artist));
+    if (!list.length) return false;
+
+    const cur = usePlayer.getState();
+    const queue = [...cur.queue, ...list];
+    usePlayer.setState({ queue, original: cur.original ? [...cur.original, ...list] : null });
+    useApp.getState().showToast(tr('toast_autoplay', { n: list.length }));
+    usePlayer.getState().playIndex(cur.queue.length);
+    return true;
+  } finally {
+    extending = false;
+  }
+}
+
+function stopAtEnd() {
+  audio.pause();
+  audio.currentTime = 0;
+  endSession();
+  usePlayer.setState({ position: 0 });
 }
 
 export const usePlayer = create<PlayerState>((set, get) => ({
@@ -130,17 +257,30 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const { queue, index, repeat } = get();
     if (!queue.length) return;
     if (auto && repeat === 'one') {
+      endSession();
+      startSession(queue[index]);
       audio.currentTime = 0;
       audio.play().catch(() => {});
       return;
     }
-    if (index < queue.length - 1) get().playIndex(index + 1);
-    else if (repeat === 'all' || (!auto && queue.length > 1)) get().playIndex(0);
-    else {
-      audio.pause();
-      audio.currentTime = 0;
-      set({ position: 0 });
+    if (index < queue.length - 1) {
+      get().playIndex(index + 1);
+      return;
     }
+    if (repeat === 'all') {
+      get().playIndex(0);
+      return;
+    }
+    if (useApp.getState().settings.autoplay) {
+      extendWithSimilar().then((ok) => {
+        if (ok) return;
+        if (!auto && get().queue.length > 1) get().playIndex(0);
+        else stopAtEnd();
+      });
+      return;
+    }
+    if (!auto && queue.length > 1) get().playIndex(0);
+    else stopAtEnd();
   },
 
   prev() {
@@ -156,6 +296,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   seek(sec) {
     if (!isFinite(audio.duration) && !get().duration) return;
     audio.currentTime = Math.max(0, sec);
+    if (session) session.lastCt = audio.currentTime;
     set({ position: audio.currentTime });
   },
 
@@ -183,7 +324,12 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       } else set({ shuffle: true });
     } else {
       const base = original ?? queue;
-      set({ shuffle: false, queue: base, original: null, index: cur ? Math.max(0, base.findIndex((t) => t.id === cur.id && t.path === cur.path)) : index });
+      set({
+        shuffle: false,
+        queue: base,
+        original: null,
+        index: cur ? Math.max(0, base.findIndex((t) => t.id === cur.id && t.path === cur.path)) : index,
+      });
     }
     useApp.getState().patchSettings({ shuffle: get().shuffle });
   },
@@ -223,6 +369,14 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const cur = get().current();
     set({ queue: cur ? [cur] : [], index: cur ? 0 : -1, original: null });
   },
+
+  /** Подменяет временный онлайн-трек его версией из библиотеки (после «Добавить в библиотеку»). */
+  replaceTrack(oldPath, t) {
+    const swap = (list: Track[]) => list.map((x) => (x.path === oldPath ? { ...t, streamUrl: x.streamUrl } : x));
+    const { queue, original } = get();
+    set({ queue: swap(queue), original: original ? swap(original) : null });
+    if (session && session.track.path === oldPath) session.track = t;
+  },
 }));
 
 // ───────────── события <audio> ─────────────
@@ -248,6 +402,7 @@ audio.addEventListener('durationchange', () => {
   if (isFinite(audio.duration)) usePlayer.setState({ duration: audio.duration });
 });
 audio.addEventListener('timeupdate', () => {
+  trackProgress(); // история считается и при скрытом окне
   // пока окно скрыто в трей, UI не перерисовываем
   if (hidden()) return;
   usePlayer.setState({ position: audio.currentTime });
@@ -322,7 +477,7 @@ async function onTrackChanged(t: Track | null) {
 let lastKey = '';
 usePlayer.subscribe((s) => {
   const t = s.queue[s.index] ?? null;
-  const key = t ? `${t.id}|${t.path}|${s.index}` : '';
+  const key = t ? `${t.path}|${s.index}` : '';
   if (key !== lastKey) {
     lastKey = key;
     onTrackChanged(t);
@@ -347,7 +502,11 @@ if ('mediaSession' in navigator) {
   set('seekforward', () => usePlayer.getState().seek(audio.currentTime + 10));
 }
 
-// ───────────── инициализация, трей, горячие клавиши ─────────────
+// ───────────── инициализация и трей ─────────────
+
+export function getAudio() {
+  return audio;
+}
 
 export async function initPlayer() {
   const s = useApp.getState().settings;
@@ -361,61 +520,6 @@ export async function initPlayer() {
     else if (e.payload === 'prev') p.prev();
   });
 
-  window.addEventListener('keydown', (e) => {
-    const el = e.target as HTMLElement;
-    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
-    const p = usePlayer.getState();
-    const app = useApp.getState();
-    const ctrl = e.ctrlKey || e.metaKey;
-    switch (e.code) {
-      case 'Space':
-        e.preventDefault();
-        p.toggle();
-        break;
-      case 'ArrowRight':
-        e.preventDefault();
-        ctrl ? p.next() : p.seek(audio.currentTime + 5);
-        break;
-      case 'ArrowLeft':
-        e.preventDefault();
-        ctrl ? p.prev() : p.seek(audio.currentTime - 5);
-        break;
-      case 'ArrowUp':
-        if (ctrl) {
-          e.preventDefault();
-          p.setVolume(p.volume + 0.05);
-        }
-        break;
-      case 'ArrowDown':
-        if (ctrl) {
-          e.preventDefault();
-          p.setVolume(p.volume - 0.05);
-        }
-        break;
-      case 'KeyM':
-        p.toggleMute();
-        break;
-      case 'KeyS':
-        if (!ctrl) p.toggleShuffle();
-        break;
-      case 'KeyR':
-        if (!ctrl) p.cycleRepeat();
-        break;
-      case 'KeyL': {
-        const t = p.current();
-        if (t) app.toggleFav(t);
-        break;
-      }
-      case 'KeyF':
-        if (ctrl) {
-          e.preventDefault();
-          app.setPage('search');
-          window.setTimeout(() => document.getElementById('search-input')?.focus(), 50);
-        }
-        break;
-      case 'Escape':
-        if (app.nowOpen) app.setNowOpen(false);
-        break;
-    }
-  });
+  // при выходе фиксируем незавершённую сессию как скип
+  window.addEventListener('beforeunload', () => endSession());
 }

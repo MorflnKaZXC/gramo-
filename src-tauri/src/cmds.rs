@@ -154,6 +154,8 @@ pub struct RemoteMeta {
     pub album: String,
     pub duration_ms: i64,
     pub cover_url: Option<String>,
+    pub genre: Option<String>,
+    pub web_url: Option<String>,
 }
 
 #[tauri::command]
@@ -168,8 +170,10 @@ pub async fn add_remote_track(state: State<'_, AppState>, meta: RemoteMeta) -> R
             title: meta.title,
             artist: meta.artist,
             album: meta.album,
+            genre: meta.genre.unwrap_or_default(),
             duration_ms: meta.duration_ms,
             cover_url: meta.cover_url,
+            web_url: meta.web_url,
             mtime: 0,
         },
     )
@@ -196,23 +200,70 @@ pub struct Playlist {
     id: i64,
     name: String,
     count: i64,
+    cover: Option<String>,
+    cover_full: Option<String>,
 }
 
 #[tauri::command]
 pub async fn list_playlists(state: State<'_, AppState>) -> Res<Vec<Playlist>> {
+    let dir = crate::covers::playlist_covers_dir(&state);
     let db = state.db.lock().unwrap();
     let mut stmt = db
         .prepare(
-            "SELECT p.id,p.name,(SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id=p.id)
+            "SELECT p.id,p.name,(SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id=p.id),p.cover
              FROM playlists p ORDER BY p.created_at, p.id",
         )
         .map_err(e2s)?;
     let rows = stmt
         .query_map([], |r| {
-            Ok(Playlist { id: r.get(0)?, name: r.get(1)?, count: r.get(2)? })
+            let stem: Option<String> = r.get(3)?;
+            Ok(Playlist {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                count: r.get(2)?,
+                cover: stem.as_ref().map(|s| dir.join(format!("{s}_t.jpg")).to_string_lossy().to_string()),
+                cover_full: stem.as_ref().map(|s| dir.join(format!("{s}.jpg")).to_string_lossy().to_string()),
+            })
         })
         .map_err(e2s)?;
     Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+#[derive(Serialize)]
+pub struct BulkResult {
+    added: i64,
+    skipped: i64,
+}
+
+/// Массовое добавление (до 100 треков за раз). Дубликаты пропускаются.
+#[tauri::command]
+pub async fn add_tracks_to_playlist(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    track_ids: Vec<i64>,
+) -> Res<BulkResult> {
+    if track_ids.len() > 100 {
+        return Err("max 100".into());
+    }
+    let db = state.db.lock().unwrap();
+    let tx = db.unchecked_transaction().map_err(e2s)?;
+    let (mut added, mut skipped) = (0i64, 0i64);
+    for id in track_ids {
+        let n = tx
+            .execute(
+                "INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position)
+                 VALUES(?1,?2,(SELECT COALESCE(MAX(position),0)+1 FROM playlist_tracks WHERE playlist_id=?1))",
+                params![playlist_id, id],
+            )
+            .map_err(e2s)?;
+        if n > 0 {
+            added += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    tx.commit().map_err(e2s)?;
+    Ok(BulkResult { added, skipped })
 }
 
 #[tauri::command]
@@ -468,25 +519,27 @@ pub async fn cache_size(state: State<'_, AppState>) -> Res<u64> {
 
 #[tauri::command]
 pub async fn clear_cache(state: State<'_, AppState>) -> Res<()> {
-    let _ = fs::remove_dir_all(crate::cache_dir(&state).join("covers"));
-    state
-        .db
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM search_cache", [])
-        .map_err(e2s)?;
+    let cache = crate::cache_dir(&state);
+    for d in ["covers", "covers_ext", "tmp"] {
+        let _ = fs::remove_dir_all(cache.join(d));
+    }
+    let db = state.db.lock().unwrap();
+    db.execute("DELETE FROM search_cache", []).map_err(e2s)?;
+    db.execute("DELETE FROM kv WHERE key LIKE 'cover:%'", []).map_err(e2s)?;
     Ok(())
 }
 
 /// Удаляет самые старые обложки, пока кэш не уложится в лимит.
 pub fn prune_cache(cache: &Path, limit_mb: u64) {
     let covers = cache.join("covers");
+    let covers_ext = cache.join("covers_ext");
     let limit = limit_mb * 1024 * 1024;
-    if dir_size(&covers) <= limit {
+    if dir_size(&covers) + dir_size(&covers_ext) <= limit {
         return;
     }
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = walkdir::WalkDir::new(&covers)
         .into_iter()
+        .chain(walkdir::WalkDir::new(&covers_ext).into_iter())
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .filter_map(|e| {
@@ -598,8 +651,10 @@ pub async fn download_track(
             title: meta.title,
             artist: meta.artist,
             album: meta.album,
+            genre: meta.genre.unwrap_or_default(),
             duration_ms: meta.duration_ms,
             cover_url: meta.cover_url,
+            web_url: meta.web_url,
             mtime,
         },
     )
