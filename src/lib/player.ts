@@ -5,13 +5,14 @@ import { isPermissionGranted, requestPermission, sendNotification } from '@tauri
 import { create } from 'zustand';
 import { getProvider, onlineToTrack, searchAll } from '../providers';
 import { api } from './api';
+import { Engine } from './engine';
+import { resolveFullTrack } from './fulltrack';
 import { localDay, shuffled } from './format';
 import { tr } from './i18n';
 import { useApp } from './store';
 import type { Repeat, Track } from './types';
 
-const audio = new Audio();
-audio.preload = 'auto';
+const audio = new Engine();
 
 interface PlayerState {
   queue: Track[];
@@ -113,6 +114,12 @@ function trackProgress() {
 
 async function resolveSrc(t: Track): Promise<string | null> {
   if (t.source === 'local') return convertFileSrc(t.path);
+  // превью iTunes/Deezer (30 с) заменяем полной версией — встроенным плеером YouTube, если находим совпадение
+  if (t.source === 'itunes' || t.source === 'deezer') {
+    const full = await resolveFullTrack(t);
+    if (full) return full;
+    useApp.getState().showToast(tr('toast_preview_fallback'));
+  }
   if (t.streamUrl) return t.streamUrl;
   const p = getProvider(t.source);
   if (!p || !t.remoteId) return null;

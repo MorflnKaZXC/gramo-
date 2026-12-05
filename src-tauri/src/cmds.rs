@@ -202,6 +202,7 @@ pub struct Playlist {
     count: i64,
     cover: Option<String>,
     cover_full: Option<String>,
+    group_id: Option<i64>,
 }
 
 #[tauri::command]
@@ -210,7 +211,7 @@ pub async fn list_playlists(state: State<'_, AppState>) -> Res<Vec<Playlist>> {
     let db = state.db.lock().unwrap();
     let mut stmt = db
         .prepare(
-            "SELECT p.id,p.name,(SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id=p.id),p.cover
+            "SELECT p.id,p.name,(SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id=p.id),p.cover,p.group_id
              FROM playlists p ORDER BY p.created_at, p.id",
         )
         .map_err(e2s)?;
@@ -223,6 +224,7 @@ pub async fn list_playlists(state: State<'_, AppState>) -> Res<Vec<Playlist>> {
                 count: r.get(2)?,
                 cover: stem.as_ref().map(|s| dir.join(format!("{s}_t.jpg")).to_string_lossy().to_string()),
                 cover_full: stem.as_ref().map(|s| dir.join(format!("{s}.jpg")).to_string_lossy().to_string()),
+                group_id: r.get(4)?,
             })
         })
         .map_err(e2s)?;
@@ -660,4 +662,100 @@ pub async fn download_track(
     )
     .map_err(e2s)?;
     db::get_track(&db, id).map_err(e2s)
+}
+
+
+// ───────────────────────── группы плейлистов ─────────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistGroup {
+    id: i64,
+    name: String,
+    count: i64,
+    cover: Option<String>,
+    cover_full: Option<String>,
+}
+
+#[tauri::command]
+pub async fn list_groups(state: State<'_, AppState>) -> Res<Vec<PlaylistGroup>> {
+    let dir = crate::covers::playlist_covers_dir(&state);
+    let db = state.db.lock().unwrap();
+    let mut stmt = db
+        .prepare(
+            "SELECT g.id,g.name,(SELECT COUNT(*) FROM playlists p WHERE p.group_id=g.id),g.cover
+             FROM playlist_groups g ORDER BY g.created_at, g.id",
+        )
+        .map_err(e2s)?;
+    let rows = stmt
+        .query_map([], |r| {
+            let stem: Option<String> = r.get(3)?;
+            Ok(PlaylistGroup {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                count: r.get(2)?,
+                cover: stem.as_ref().map(|s| dir.join(format!("{s}_t.jpg")).to_string_lossy().to_string()),
+                cover_full: stem.as_ref().map(|s| dir.join(format!("{s}.jpg")).to_string_lossy().to_string()),
+            })
+        })
+        .map_err(e2s)?;
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+#[tauri::command]
+pub async fn create_group(state: State<'_, AppState>, name: String) -> Res<i64> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("empty name".into());
+    }
+    let db = state.db.lock().unwrap();
+    db.execute(
+        "INSERT INTO playlist_groups(name,created_at) VALUES(?1,?2)",
+        params![name, db::now()],
+    )
+    .map_err(e2s)?;
+    Ok(db.last_insert_rowid())
+}
+
+#[tauri::command]
+pub async fn rename_group(state: State<'_, AppState>, id: i64, name: String) -> Res<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE playlist_groups SET name=?1 WHERE id=?2", params![name.trim(), id])
+        .map_err(e2s)?;
+    Ok(())
+}
+
+/// Удаляет группу; плейлисты внутри не удаляются, а возвращаются на верхний уровень.
+#[tauri::command]
+pub async fn delete_group(state: State<'_, AppState>, id: i64) -> Res<()> {
+    let dir = crate::covers::playlist_covers_dir(&state);
+    let stem: Option<String> = {
+        let db = state.db.lock().unwrap();
+        let stem = db
+            .query_row("SELECT cover FROM playlist_groups WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))
+            .ok()
+            .flatten();
+        db.execute("UPDATE playlists SET group_id=NULL WHERE group_id=?1", [id]).map_err(e2s)?;
+        db.execute("DELETE FROM playlist_groups WHERE id=?1", [id]).map_err(e2s)?;
+        stem
+    };
+    if let Some(s) = stem {
+        let _ = std::fs::remove_file(dir.join(format!("{s}.jpg")));
+        let _ = std::fs::remove_file(dir.join(format!("{s}_t.jpg")));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_playlist_group(state: State<'_, AppState>, playlist_id: i64, group_id: Option<i64>) -> Res<()> {
+    state
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE playlists SET group_id=?1 WHERE id=?2", params![group_id, playlist_id])
+        .map_err(e2s)?;
+    Ok(())
 }

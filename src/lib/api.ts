@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { HistEntry, Paths, Playlist, RecoBlock, Settings, Track } from './types';
+import type { HistEntry, Paths, Playlist, PlaylistGroup, RecoBlock, Settings, Track } from './types';
 
 export interface RemoteMeta {
   source: string;
@@ -68,6 +68,15 @@ export const api = {
   playlistCoverPreview: (src: string) => invoke<string>('playlist_cover_preview', { src }),
   playlistCoverSave: (id: number, tmp: string) => invoke<void>('playlist_cover_save', { id, tmp }),
   playlistCoverDelete: (id: number) => invoke<void>('playlist_cover_delete', { id }),
+
+  listGroups: () => invoke<PlaylistGroup[]>('list_groups'),
+  createGroup: (name: string) => invoke<number>('create_group', { name }),
+  renameGroup: (id: number, name: string) => invoke<void>('rename_group', { id, name }),
+  deleteGroup: (id: number) => invoke<void>('delete_group', { id }),
+  setPlaylistGroup: (playlistId: number, groupId: number | null) =>
+    invoke<void>('set_playlist_group', { playlistId, groupId }),
+  groupCoverSave: (id: number, tmp: string) => invoke<void>('group_cover_save', { id, tmp }),
+  groupCoverDelete: (id: number) => invoke<void>('group_cover_delete', { id }),
 
   getCover: (id: number) => invoke<string | null>('get_cover', { id }),
   lookupCover: (artist: string, title: string, album: string) =>

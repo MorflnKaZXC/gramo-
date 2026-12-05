@@ -264,12 +264,11 @@ fn remove_playlist_files(dir: &Path, stem: &str) {
     let _ = fs::remove_file(dir.join(format!("{stem}_t.jpg")));
 }
 
-/// Сохраняет аватарку: оптимизированная копия + миниатюра 256 px; старые файлы удаляются.
-#[tauri::command]
-pub async fn playlist_cover_save(state: State<'_, AppState>, id: i64, tmp: String) -> Result<(), String> {
-    let dir = playlist_covers_dir(&state);
+async fn save_cover_for(state: &State<'_, AppState>, table: &'static str, id: i64, tmp: String) -> Result<(), String> {
+    let dir = playlist_covers_dir(state);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stem = format!("{id}_{}", db::now());
+    let prefix = if table == "playlist_groups" { "g" } else { "" };
+    let stem = format!("{prefix}{id}_{}", db::now());
     let tmp_path = PathBuf::from(&tmp);
     let dir2 = dir.clone();
     let stem2 = stem.clone();
@@ -288,10 +287,10 @@ pub async fn playlist_cover_save(state: State<'_, AppState>, id: i64, tmp: Strin
     let old: Option<String> = {
         let db = state.db.lock().unwrap();
         let old = db
-            .query_row("SELECT cover FROM playlists WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))
+            .query_row(&format!("SELECT cover FROM {table} WHERE id=?1"), [id], |r| r.get::<_, Option<String>>(0))
             .ok()
             .flatten();
-        db.execute("UPDATE playlists SET cover=?1 WHERE id=?2", rusqlite::params![stem, id])
+        db.execute(&format!("UPDATE {table} SET cover=?1 WHERE id=?2"), rusqlite::params![stem, id])
             .map_err(|e| e.to_string())?;
         old
     };
@@ -301,16 +300,15 @@ pub async fn playlist_cover_save(state: State<'_, AppState>, id: i64, tmp: Strin
     Ok(())
 }
 
-#[tauri::command]
-pub async fn playlist_cover_delete(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    let dir = playlist_covers_dir(&state);
+async fn delete_cover_for(state: &State<'_, AppState>, table: &'static str, id: i64) -> Result<(), String> {
+    let dir = playlist_covers_dir(state);
     let old: Option<String> = {
         let db = state.db.lock().unwrap();
         let old = db
-            .query_row("SELECT cover FROM playlists WHERE id=?1", [id], |r| r.get::<_, Option<String>>(0))
+            .query_row(&format!("SELECT cover FROM {table} WHERE id=?1"), [id], |r| r.get::<_, Option<String>>(0))
             .ok()
             .flatten();
-        db.execute("UPDATE playlists SET cover=NULL WHERE id=?1", [id])
+        db.execute(&format!("UPDATE {table} SET cover=NULL WHERE id=?1"), [id])
             .map_err(|e| e.to_string())?;
         old
     };
@@ -318,4 +316,25 @@ pub async fn playlist_cover_delete(state: State<'_, AppState>, id: i64) -> Resul
         remove_playlist_files(&dir, &o);
     }
     Ok(())
+}
+
+/// Сохраняет аватарку: оптимизированная копия + миниатюра 256 px; старые файлы удаляются.
+#[tauri::command]
+pub async fn playlist_cover_save(state: State<'_, AppState>, id: i64, tmp: String) -> Result<(), String> {
+    save_cover_for(&state, "playlists", id, tmp).await
+}
+
+#[tauri::command]
+pub async fn playlist_cover_delete(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    delete_cover_for(&state, "playlists", id).await
+}
+
+#[tauri::command]
+pub async fn group_cover_save(state: State<'_, AppState>, id: i64, tmp: String) -> Result<(), String> {
+    save_cover_for(&state, "playlist_groups", id, tmp).await
+}
+
+#[tauri::command]
+pub async fn group_cover_delete(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    delete_cover_for(&state, "playlist_groups", id).await
 }

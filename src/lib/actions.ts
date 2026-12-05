@@ -65,10 +65,29 @@ export function bulkPlaylistMenu(
       useApp.getState().showToast(String(e instanceof Error ? e.message : e));
     }
   };
-  const items: MenuItem[] = useApp.getState().playlists.map((p) => ({
-    label: p.name,
-    onClick: () => run(p.id),
-  }));
+  const items: MenuItem[] = [
+    {
+      label: `♥ ${tr('liked')}`,
+      onClick: async () => {
+        try {
+          const ids = (await getIds()).slice(0, 100);
+          const app = useApp.getState();
+          const fresh = ids.filter((id) => !app.favIds.has(id));
+          for (const id of fresh) await api.setFavorite(id, true);
+          await app.reloadTracks();
+          app.showToast(tr('toast_bulk', { added: fresh.length, skipped: ids.length - fresh.length }));
+          onDone?.();
+        } catch (e) {
+          useApp.getState().showToast(String(e instanceof Error ? e.message : e));
+        }
+      },
+    },
+    { separator: true, label: '' },
+    ...useApp.getState().playlists.map((p) => ({
+      label: p.name,
+      onClick: () => run(p.id),
+    })),
+  ];
   items.push({ separator: true, label: '' }, {
     label: `${tr('new_playlist')}…`,
     onClick: async () => {

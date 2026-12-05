@@ -202,6 +202,21 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         tx.commit()?;
     }
 
+    if v < 6 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS playlist_groups(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                cover TEXT,
+                created_at INTEGER NOT NULL DEFAULT 0
+             );",
+        )?;
+        add_column(&tx, "playlists", "group_id", "INTEGER")?;
+        tx.execute_batch("PRAGMA user_version=6;")?;
+        tx.commit()?;
+    }
+
     if reindex {
         reindex_all(conn)?;
     }

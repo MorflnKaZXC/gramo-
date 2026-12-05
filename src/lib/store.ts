@@ -3,7 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { api } from './api';
 import { debounce } from './format';
-import { DEFAULT_SETTINGS, Page, Playlist, Settings, Track } from './types';
+import { DEFAULT_SETTINGS, Page, Playlist, PlaylistGroup, Settings, Track } from './types';
 
 interface AppState {
   ready: boolean;
@@ -11,6 +11,7 @@ interface AppState {
   tracks: Track[];
   favIds: Set<number>;
   playlists: Playlist[];
+  groups: PlaylistGroup[];
   page: Page;
   nowOpen: boolean;
   settingsOpen: boolean;
@@ -30,6 +31,7 @@ interface AppState {
   patchSettings: (p: Partial<Settings>) => void;
   reloadTracks: () => Promise<void>;
   reloadPlaylists: () => Promise<void>;
+  reloadGroups: () => Promise<void>;
   toggleFav: (t: Track) => void;
   showToast: (text: string) => void;
   setDownload: (key: string, v: number | null) => void;
@@ -61,6 +63,7 @@ export const useApp = create<AppState>((set, get) => ({
   tracks: [],
   favIds: new Set(),
   playlists: [],
+  groups: [],
   page: 'home',
   nowOpen: false,
   settingsOpen: false,
@@ -87,7 +90,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ settings });
     applySettings(settings);
-    await Promise.all([get().reloadTracks(), get().reloadPlaylists()]);
+    await Promise.all([get().reloadTracks(), get().reloadPlaylists(), get().reloadGroups()]);
     set({ ready: true, scanning: await api.isScanning().catch(() => false) });
 
     let lastReload = 0;
@@ -136,6 +139,10 @@ export const useApp = create<AppState>((set, get) => ({
 
   async reloadPlaylists() {
     set({ playlists: await api.listPlaylists().catch(() => [] as Playlist[]) });
+  },
+
+  async reloadGroups() {
+    set({ groups: await api.listGroups().catch(() => [] as PlaylistGroup[]) });
   },
 
   toggleFav(t) {

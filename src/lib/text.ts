@@ -66,7 +66,7 @@ function lev(a: string, b: string): number {
 }
 
 /** Насколько слово запроса совпало с полем (0..1): слово целиком, начало слова, слитное написание («минус18»), опечатка, транслит. */
-function tokenHit(tok: string, field: string): number {
+export function tokenHit(tok: string, field: string): number {
   if (!field) return 0;
   const words = field.split(' ');
   const flat = field.replace(/ /g, '');
@@ -150,4 +150,64 @@ export function expandQuery(query: string): string[] {
   const fixed = fixLayout(base);
   if (fixed && fixed !== base) out.push(fixed);
   return out;
+}
+
+// ───────────── операторы запроса: исполнитель:… трек:… альбом:… жанр:… ─────────────
+
+export interface ParsedQuery {
+  search: string; // свободный текст + значения полей — уходит в источники и в ранжирование
+  fields: { artist?: string; title?: string; album?: string; genre?: string };
+  hasOps: boolean;
+}
+
+const OPS: Record<string, 'artist' | 'title' | 'album' | 'genre'> = {
+  artist: 'artist', by: 'artist', исполнитель: 'artist', артист: 'artist', автор: 'artist',
+  title: 'title', track: 'title', song: 'title', трек: 'title', название: 'title', песня: 'title',
+  album: 'album', альбом: 'album',
+  genre: 'genre', tag: 'genre', жанр: 'genre', тег: 'genre', стиль: 'genre',
+};
+
+export function parseQuery(raw: string): ParsedQuery {
+  const fields: ParsedQuery['fields'] = {};
+  const rest = raw.replace(/([\p{L}]+):(?:"([^"]+)"|(\S+))/gu, (m, k: string, qv?: string, v?: string) => {
+    const f = OPS[k.toLowerCase()];
+    if (!f) return m;
+    fields[f] = (qv ?? v ?? '').trim();
+    return ' ';
+  });
+  const text = rest.replace(/\s+/g, ' ').trim();
+  const search = [text, fields.artist, fields.title, fields.album].filter(Boolean).join(' ').trim();
+  return { search, fields, hasOps: Object.keys(fields).length > 0 };
+}
+
+const GENRE_SYN: [RegExp, string[]][] = [
+  [/^(рэп|реп|rap|хип.?хоп|hip.?hop)$/i, ['rap', 'hip', 'рэп', 'реп', 'хип']],
+  [/^(рок|rock)$/i, ['rock', 'рок']],
+  [/^(поп|pop)$/i, ['pop', 'поп']],
+  [/^(электроника|electronic|edm|dance|танцевальная)$/i, ['electronic', 'dance', 'edm', 'techno', 'house', 'электрон']],
+  [/^(метал|metal)$/i, ['metal', 'метал']],
+  [/^(джаз|jazz)$/i, ['jazz', 'джаз']],
+  [/^(классика|classical)$/i, ['classical', 'классик']],
+  [/^(инди|indie)$/i, ['indie', 'инди', 'alternative']],
+  [/^(шансон|chanson)$/i, ['chanson', 'шансон']],
+];
+
+export function genreMatches(genre: string | undefined, want: string): boolean {
+  if (!genre) return false;
+  const g = norm(genre);
+  const w = norm(want);
+  if (g.includes(w) || tokenHit(w, g) >= 0.6) return true;
+  const syn = GENRE_SYN.find(([re]) => re.test(w));
+  return !!syn && syn[1].some((x) => g.includes(x));
+}
+
+/** Строгая проверка полей из операторов. Для жанра трек без жанра (например, YouTube) не отбрасывается. */
+export function fieldPass(
+  o: { title: string; artist: string; album: string; genre?: string },
+  f: ParsedQuery['fields'],
+): boolean {
+  const ok = (field: string, want?: string) => !want || want.split(' ').filter(Boolean).every((tk) => tokenHit(norm(tk), norm(field)) >= 0.6);
+  if (!ok(o.artist, f.artist) || !ok(o.title, f.title) || !ok(o.album, f.album)) return false;
+  if (f.genre && o.genre && !genreMatches(o.genre, f.genre)) return false;
+  return true;
 }

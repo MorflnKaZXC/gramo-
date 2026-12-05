@@ -8,7 +8,7 @@ import { fmtTime } from '../lib/format';
 import { tr, useT } from '../lib/i18n';
 import { usePlayer } from '../lib/player';
 import { useApp } from '../lib/store';
-import { norm } from '../lib/text';
+import { fieldPass, norm, parseQuery } from '../lib/text';
 import type { Track } from '../lib/types';
 import { OnlineTrack, onlineToTrack, PROVIDERS, searchAll, SearchOutcome } from '../providers';
 
@@ -136,7 +136,10 @@ export function SearchPage() {
 
   const [filter, setFilter] = useState<Filter>('all');
   const [sourceId, setSourceId] = useState<string>('local');
-  const [local, setLocal] = useState<Track[]>([]);
+  const [localRaw, setLocal] = useState<Track[]>([]);
+  const [genreF, setGenreF] = useState('');
+  const [durF, setDurF] = useState<'any' | 'short' | 'mid' | 'long'>('any');
+  const [sortBy, setSortBy] = useState<'rel' | 'pop' | 'dur'>('rel');
   const [online, setOnline] = useState<SearchOutcome | null>(null);
   const [loading, setLoading] = useState(false);
   const [focus, setFocus] = useState<Grp | null>(null);
@@ -144,7 +147,21 @@ export function SearchPage() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const ctl = useRef<AbortController | null>(null);
 
-  const q = query.trim();
+  const parsed = useMemo(() => parseQuery(query), [query]);
+  const q = parsed.search;
+
+  useEffect(() => {
+    if (!selecting) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSelecting(false);
+        setSel(new Set());
+      }
+    };
+    window.addEventListener('keydown', h, true);
+    return () => window.removeEventListener('keydown', h, true);
+  }, [selecting]);
 
   // Поиск с задержкой 300 мс; устаревший запрос отменяется
   useEffect(() => {
@@ -181,13 +198,34 @@ export function SearchPage() {
   }, [q, providers]);
 
   const inLib = useMemo(() => new Set(libTracks.map((x) => x.path)), [libTracks]);
+  const durOk = (ms: number) =>
+    durF === 'any' || !ms || (durF === 'short' ? ms < 120_000 : durF === 'mid' ? ms >= 120_000 && ms <= 300_000 : ms > 300_000);
+  const pass = (o: { title: string; artist: string; album: string; genre?: string; durationMs: number }) =>
+    fieldPass(o, parsed.fields) &&
+    durOk(o.durationMs) &&
+    (!genreF || !o.genre || o.genre.toLowerCase() === genreF.toLowerCase());
+  const local = useMemo(() => {
+    const l = localRaw.filter(pass);
+    if (sortBy === 'dur') l.sort((a, b) => b.durationMs - a.durationMs);
+    return l;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localRaw, parsed, genreF, durF, sortBy]);
+  const genres = useMemo(() => {
+    const set = new Set<string>();
+    for (const x of localRaw) if (x.genre) set.add(x.genre);
+    for (const o of online?.tracks ?? []) if (o.genre) set.add(o.genre);
+    return [...set].sort((a, b) => a.localeCompare(b)).slice(0, 60);
+  }, [localRaw, online]);
   const artists = useMemo(() => groupBy(local, 'artist', t('unknown_artist')), [local, t]);
   const albums = useMemo(() => groupBy(local, 'album', t('unknown_album')), [local, t]);
   const onlineList = useMemo(() => {
-    const all = online?.tracks ?? [];
-    if (filter === 'source' && sourceId !== 'local') return all.filter((o) => o.source === sourceId || o.alsoFrom?.some((a) => a.source === sourceId));
+    let all = (online?.tracks ?? []).filter(pass);
+    if (filter === 'source' && sourceId !== 'local') all = all.filter((o) => o.source === sourceId || o.alsoFrom?.some((a) => a.source === sourceId));
+    if (sortBy === 'pop') all = [...all].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+    if (sortBy === 'dur') all = [...all].sort((a, b) => b.durationMs - a.durationMs);
     return all;
-  }, [online, filter, sourceId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, filter, sourceId, parsed, genreF, durF, sortBy]);
 
   const showLocal = filter === 'all' || filter === 'tracks' || (filter === 'source' && sourceId === 'local');
   const showOnline = filter === 'all' || filter === 'tracks' || (filter === 'source' && sourceId !== 'local');
@@ -262,6 +300,25 @@ export function SearchPage() {
             ))}
           </select>
         )}
+        <select className="input select" value={genreF} onChange={(e) => setGenreF(e.target.value)} title={t('f_genre')}>
+          <option value="">{t('f_genre')}: {t('f_any')}</option>
+          {genres.map((g) => (
+            <option key={g} value={g}>
+              {g}
+            </option>
+          ))}
+        </select>
+        <select className="input select" value={durF} onChange={(e) => setDurF(e.target.value as typeof durF)} title={t('f_duration')}>
+          <option value="any">{t('f_duration')}: {t('f_any')}</option>
+          <option value="short">{t('f_short')}</option>
+          <option value="mid">{t('f_mid')}</option>
+          <option value="long">{t('f_long')}</option>
+        </select>
+        <select className="input select" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} title={t('f_sort')}>
+          <option value="rel">{t('f_sort')}: {t('f_rel')}</option>
+          <option value="pop">{t('f_pop')}</option>
+          <option value="dur">{t('f_dur')}</option>
+        </select>
         <div className="spacer" />
         {showOnline && onlineList.length > 0 &&
           (!selecting ? (
@@ -280,8 +337,11 @@ export function SearchPage() {
               <button className="btn small" disabled={!sel.size} onClick={(e) => bulkPlaylistMenu(e, resolveIds, exitSel)}>
                 {t('add_to_playlist')}
               </button>
+              <button className="btn ghost small" disabled={!sel.size} onClick={() => setSel(new Set())}>
+                {t('deselect')}
+              </button>
               <button className="btn ghost small" onClick={exitSel}>
-                {t('done')}
+                {t('cancel')}
               </button>
             </>
           ))}
@@ -289,7 +349,12 @@ export function SearchPage() {
       {loading && <div className="loadbar" />}
 
       <div className="search-body scroll">
-        {!q && <div className="empty">{t('search_hint')}</div>}
+        {!q && (
+          <div className="empty">
+            {t('search_hint')}
+            <span className="muted small">{t('search_ops_hint')}</span>
+          </div>
+        )}
         {online?.offline && <div className="banner">{t('offline_banner')}</div>}
 
         {focus && (

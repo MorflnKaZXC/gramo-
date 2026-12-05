@@ -3,7 +3,7 @@ import { api } from '../lib/api';
 import type { OnlineTrack, Provider } from './types';
 
 // YouTube: без ключа — обычная поисковая выдача сайта (только метаданные и ссылки), с ключом — официальный Data API v3.
-// Условия YouTube не разрешают извлекать аудиопоток, поэтому canStream = false: трек открывается на сайте в браузере.
+// Воспроизведение — только через официальный встроенный плеер YouTube (IFrame API): видео остаётся видимым, аудиопоток не извлекается.
 const BASE = 'https://www.googleapis.com/youtube/v3';
 
 const decode = (s: string) =>
@@ -34,7 +34,7 @@ function mapApi(r: any): OnlineTrack {
     durationMs: 0,
     coverUrl: sn.thumbnails?.high?.url ?? sn.thumbnails?.medium?.url ?? null,
     webUrl: `https://music.youtube.com/watch?v=${id}`,
-    canStream: false,
+    canStream: true,
     canDownload: false,
   };
 }
@@ -58,7 +58,7 @@ function collect(node: any, out: any[]) {
 }
 
 async function searchWeb(query: string, limit: number): Promise<OnlineTrack[]> {
-  const url = `https://www.youtube.com/results?search_query=${q(query + ' песня')}&sp=EgIQAQ%253D%253D&hl=ru`;
+  const url = `https://www.youtube.com/results?search_query=${q(query)}&sp=EgIQAQ%3D%3D&hl=ru`;
   const r = await api.httpGet(
     url,
     {
@@ -95,12 +95,60 @@ async function searchWeb(query: string, limit: number): Promise<OnlineTrack[]> {
       coverUrl: thumbs.length ? thumbs[thumbs.length - 1].url : null,
       webUrl: `https://www.youtube.com/watch?v=${v.videoId}`,
       popularity: Math.min(1, Math.log10(parseViews(v.viewCountText?.simpleText) + 1) / 9),
-      canStream: false,
+      canStream: true,
       canDownload: false,
     });
     if (out.length >= limit) break;
   }
   return out;
+}
+
+const PIPED = ['https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://api.piped.private.coffee'];
+
+/** Запасной путь: открытые зеркала Piped (только метаданные поиска «YouTube Music»). */
+async function searchPiped(query: string, limit: number): Promise<OnlineTrack[]> {
+  for (const base of PIPED) {
+    try {
+      const { data } = await getJson(`${base}/search?q=${q(query)}&filter=music_songs`, undefined, 300);
+      const items: any[] = (data.items ?? []).filter((x: any) => x.url?.includes('watch?v='));
+      if (!items.length) continue;
+      return items.slice(0, limit).map((x) => {
+        const id = String(x.url).split('v=')[1].split('&')[0];
+        return {
+          source: 'youtube',
+          id,
+          title: decode(x.title ?? ''),
+          artist: decode(String(x.uploaderName ?? '').replace(/\s*-\s*Topic$/i, '')),
+          album: '',
+          durationMs: (x.duration ?? 0) * 1000,
+          coverUrl: x.thumbnail ?? null,
+          webUrl: `https://music.youtube.com/watch?v=${id}`,
+          popularity: Math.min(1, Math.log10(Number(x.views || 0) + 1) / 9),
+          canStream: true,
+          canDownload: false,
+        } as OnlineTrack;
+      });
+    } catch {
+      /* пробуем следующее зеркало */
+    }
+  }
+  return [];
+}
+
+async function searchKeyless(query: string, limit: number): Promise<OnlineTrack[]> {
+  let main: OnlineTrack[] = [];
+  let err: unknown = null;
+  try {
+    main = await searchWeb(query, limit);
+  } catch (e) {
+    err = e;
+  }
+  if (main.length >= 4) return main;
+  const extra = await searchPiped(query, limit);
+  const seen = new Set(main.map((x) => x.id));
+  const merged = [...main, ...extra.filter((x) => !seen.has(x.id))];
+  if (!merged.length && err) throw err;
+  return merged;
 }
 
 export const youtube: Provider = {
@@ -116,7 +164,7 @@ export const youtube: Provider = {
       );
       return (data.items ?? []).map(mapApi);
     }
-    return searchWeb(query, limit);
+    return searchKeyless(query, limit);
   },
   async getTrack(id) {
     const k = getKey('youtube');
@@ -124,8 +172,8 @@ export const youtube: Provider = {
     const { data } = await getJson(`${BASE}/videos?part=snippet&id=${q(id)}&key=${q(k)}`, undefined, 3600);
     return data.items?.[0] ? mapApi(data.items[0]) : null;
   },
-  async getStreamUrl() {
-    return null;
+  async getStreamUrl(id) {
+    return `youtube:${id}`;
   },
   async getCover(t) {
     return t.coverUrl ?? null;

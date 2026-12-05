@@ -21,6 +21,15 @@ export interface Playlist {
   count: number;
   cover: string | null; // миниатюра 256 px (путь к файлу)
   coverFull: string | null; // оптимизированная копия (путь к файлу)
+  groupId: number | null;
+}
+
+export interface PlaylistGroup {
+  id: number;
+  name: string;
+  count: number;
+  cover: string | null;
+  coverFull: string | null;
 }
 
 export type Page = 'home' | 'search' | 'library' | 'playlists' | 'history';

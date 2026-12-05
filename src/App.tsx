@@ -46,6 +46,9 @@ export default function App() {
         </div>
         <NowPlaying />
       </main>
+      <div className="yt-dock" aria-label="YouTube">
+        <div id="yt-player" />
+      </div>
       <SettingsButton />
       <SettingsPanel />
       <PlayerBar />

@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { bulkPlaylistMenu, trackMenu } from '../lib/actions';
 import { api } from '../lib/api';
 import { fmtTime } from '../lib/format';
@@ -111,6 +111,21 @@ export function TrackList({ tracks, playlistId, onChanged, empty, selectable = t
   const [sel, setSel] = useState<Set<number>>(new Set());
   const anchor = useRef<number | null>(null);
 
+  // Esc отменяет режим выбора
+  useEffect(() => {
+    if (!selecting) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSelecting(false);
+        setSel(new Set());
+        anchor.current = null;
+      }
+    };
+    window.addEventListener('keydown', h, true);
+    return () => window.removeEventListener('keydown', h, true);
+  }, [selecting]);
+
   if (!tracks.length) return <div className="empty">{empty ?? t('empty_list')}</div>;
 
   const exit = () => {
@@ -187,8 +202,11 @@ export function TrackList({ tracks, playlistId, onChanged, empty, selectable = t
                   {t('remove_from_playlist')}
                 </button>
               )}
+              <button className="btn ghost small" disabled={!sel.size} onClick={() => setSel(new Set())}>
+                {t('deselect')}
+              </button>
               <button className="btn ghost small" onClick={exit}>
-                {t('done')}
+                {t('cancel')}
               </button>
             </>
           )}
